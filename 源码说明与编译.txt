@@ -1,0 +1,21 @@
+瞬启 ShunQi v1.5.6 源码说明与编译方法
+
+环境：Windows 10/11 x64，Node.js + Rust MSVC（cargo 已安装到本机 D:/Rust/cargo，rustup home D:/Rust/rustup）。
+构建命令（在项目根目录 shunqi-launcher 下）：
+  set PATH=D:/Rust/cargo/bin;%PATH%
+  set CARGO_HOME=D:/Rust/cargo
+  set RUSTUP_HOME=D:/Rust/rustup
+  node node_modules/@tauri-apps/cli/tauri.js build --bundles nsis
+
+构建前需先执行一次 npm ci / npm install 安装前端 Tauri CLI 依赖（源码包不含 node_modules 和 target）。
+主程序输出：src-tauri/target/release/瞬启.exe（tauri.conf.json 配置了 mainBinaryName=瞬启）。
+安装包输出：src-tauri/target/release/bundle/nsis/瞬启_1.5.6_x64-setup.exe。
+自检命令（真实桌面交互用户下运行）：瞬启.exe --self-test，日志在 %TEMP%/shunqi_selftest.log。
+
+v1.5.6 关键改动：
+  tools.rs  新增 post_main_task：通过后台任务线程 run_on_main_thread 强制走事件循环排队，
+            避免 WebView2 IPC 主线程回调内内联 build() 新窗口死锁；run_tool_action / notify /
+            pin_text_item / pin_clip_item_image / on_hotkey_event 均已接入。
+  capture.rs pin_result_png 同样改用 post_main_task；shot 遮罩增加 background_color。
+  clip.rs   首开 clip 不在 builder 传物理坐标（改为建后用物理坐标 position_clip_window 定位），
+            并按主题设置 background_color。
