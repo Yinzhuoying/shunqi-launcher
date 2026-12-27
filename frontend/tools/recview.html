@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>录屏预览</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%;background:#16161c;color:#e5e7eb;font:13px "Microsoft YaHei UI","微软雅黑",sans-serif;overflow:hidden;user-select:none}
+.shell{height:100%;display:flex;flex-direction:column}
+.stage{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;padding:18px;overflow:auto;background:repeating-conic-gradient(#1d1d24 0% 25%, #23232c 0% 50%) 50% / 20px 20px}
+.stage img{max-width:100%;max-height:100%;object-fit:contain;border-radius:4px;box-shadow:0 6px 28px rgba(0,0,0,.45);background:#000}
+.bar{padding:12px 16px;background:#1f1f27;border-top:1px solid #32323d;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.meta{font-size:12px;color:#a1a1aa;margin-right:auto}
+button{border:1px solid #3a3a46;background:#2a2a34;color:#e5e7eb;border-radius:7px;padding:7px 12px;font-size:12px;cursor:pointer;font-weight:600}
+button:hover:not(:disabled){border-color:#14b8a6}
+button:disabled{opacity:.4;cursor:not-allowed}
+button.primary{background:#14b8a6;border-color:#14b8a6;color:#062c26}
+button.primary:hover:not(:disabled){background:#2dd4bf}
+.msg{width:100%;font-size:11px;color:#fbbf24;display:none}
+</style>
+</head>
+<body>
+<div class="shell">
+  <div class="stage"><img id="gif" alt="GIF 预览"></div>
+  <div class="bar">
+    <span class="meta" id="meta">正在载入预览…</span>
+    <button id="copyBtn">复制 GIF 文件</button>
+    <button id="webpBtn">导出 WebP</button>
+    <button id="mp4Btn">导出 MP4</button>
+    <button id="saveBtn" class="primary">保存 GIF</button>
+    <div class="msg" id="msg"></div>
+  </div>
+</div>
+<script>
+(function(){
+  function invoke(c, a){ return window.__TAURI__.core.invoke(c, a || {}); }
+  var hasFfmpeg = false, busy = false;
+  function showMsg(t, isErr){
+    var m = document.getElementById('msg');
+    m.textContent = t || '';
+    m.style.color = isErr ? '#f87171' : '#2dd4bf';
+    m.style.display = t ? 'block' : 'none';
+  }
+  function setBusy(b){
+    busy = b;
+    ['saveBtn','mp4Btn','webpBtn','copyBtn'].forEach(function(id){
+      document.getElementById(id).disabled = b;
+    });
+  }
+  invoke('get_recording_preview').then(function(d){
+    if(!d || !d.ok){ showMsg('未找到录制结果', true); return; }
+    hasFfmpeg = !!d.hasFfmpeg;
+    document.getElementById('gif').src = d.dataUrl;
+    var kb = (d.bytes / 1024).toFixed(0);
+    var sizeStr = kb > 1024 ? (kb/1024).toFixed(2) + ' MB' : kb + ' KB';
+    document.getElementById('meta').textContent = d.w + ' × ' + d.h + ' 像素 · ' + (d.ms/1000).toFixed(1) + ' 秒 · ' + sizeStr;
+    if(!hasFfmpeg){
+      showMsg('提示：当前电脑 PATH 未检测到 ffmpeg，可直接保存 GIF；导出 MP4/WebP 需先安装 ffmpeg。', false);
+    }
+  });
+  document.getElementById('saveBtn').addEventListener('click', function(){
+    if(busy) return; setBusy(true);
+    invoke('save_recording_gif').then(function(p){ if(p) showMsg('✓ 已保存：' + p, false); }).catch(function(e){ showMsg(String(e), true); }).finally(function(){ setBusy(false); });
+  });
+  document.getElementById('mp4Btn').addEventListener('click', function(){ doExport('mp4'); });
+  document.getElementById('webpBtn').addEventListener('click', function(){ doExport('webp'); });
+  document.getElementById('copyBtn').addEventListener('click', function(){
+    invoke('copy_recording_gif_file').then(function(){ showMsg('✓ GIF 文件已复制，可直接粘贴到聊天窗口或文件夹', false); }).catch(function(e){ showMsg(String(e), true); });
+  });
+  function doExport(fmt){
+    if(busy) return;
+    if(!hasFfmpeg){ showMsg('未检测到 ffmpeg（未加入系统 PATH），无法导出 ' + fmt.toUpperCase() + '；建议直接保存 GIF。', true); return; }
+    setBusy(true); showMsg('正在导出 ' + fmt.toUpperCase() + '…', false);
+    invoke('export_recording_video', {format:fmt}).then(function(p){
+      if(p) showMsg('✓ 已导出：' + p, false); else showMsg('已取消导出', false);
+    }).catch(function(e){ showMsg(String(e), true); }).finally(function(){ setBusy(false); });
+  }
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>剪贴板历史</title>
+<style>
+:root[data-theme="light"]{--bg:#f5f6f8;--panel:#ffffff;--hover:#e8ebf0;--active:#d8f3ec;--line:rgba(20,24,40,.12);--text:#1d1d24;--dim:#5b606b;--accent:#1da87f;--danger:#e5484d}
+:root{--bg:#1e1e24;--panel:#26262e;--hover:#33333e;--active:#31463f;--line:#35353f;--text:#f1f5f9;--dim:#a3a3b2;--accent:#2dd4bf;--danger:#f87171}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--text);font:13px "Microsoft YaHei UI","微软雅黑",system-ui,sans-serif;user-select:none}
+.shell{height:100%;display:flex;flex-direction:column;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--bg)}
+.hd{padding:10px 12px 8px;border-bottom:1px solid var(--line);background:var(--panel)}
+.hd-top{display:flex;align-items:center;justify-content:space-between;margin-bottom:8px}
+.hd-title{font-weight:600;font-size:13px;display:flex;align-items:center;gap:6px}
+.hd-title .dot{width:7px;height:7px;border-radius:50%;background:var(--accent)}
+.hd-title .dot.off{background:#f59e0b}
+.hbtn{border:none;background:transparent;color:var(--dim);font-size:13px;padding:2px 7px;border-radius:5px;cursor:pointer}
+.hbtn:hover{background:var(--hover);color:var(--text)}
+#q{width:100%;background:rgba(127,127,150,.08);border:1px solid var(--line);border-radius:7px;color:var(--text);padding:7px 10px;font-size:12px;outline:none;user-select:text}
+#q:focus{border-color:var(--accent)}
+#list{flex:1;overflow-y:auto;padding:6px}
+.row{display:flex;align-items:flex-start;gap:9px;padding:8px 9px;border-radius:8px;cursor:pointer;border:1px solid transparent;margin-bottom:2px}
+.row:hover{background:var(--hover)}
+.row.sel{background:var(--active);border-color:rgba(45,212,191,.45)}
+.badge{flex-shrink:0;width:24px;height:24px;border-radius:6px;background:rgba(45,212,191,.14);color:var(--accent);display:flex;align-items:center;justify-content:center;font-size:12px;margin-top:1px}
+.badge.img{background:rgba(96,165,250,.16);color:#60a5fa}
+.badge.files{background:rgba(251,191,36,.16);color:#fbbf24}
+.main{flex:1;min-width:0}
+.txt{font-size:12px;line-height:1.5;color:var(--text);white-space:pre-wrap;word-break:break-all;max-height:62px;overflow:hidden}
+.meta{font-size:10px;color:var(--dim);margin-top:3px;display:flex;align-items:center;gap:6px}
+.meta .pin-tag{color:var(--accent)}
+.thumb{max-width:150px;max-height:96px;border-radius:5px;border:1px solid var(--line);object-fit:contain;background:#111;display:block}
+.thumb-ph{width:110px;height:60px;border-radius:5px;background:var(--hover);display:flex;align-items:center;justify-content:center;color:var(--dim);font-size:11px}
+.acts{display:flex;flex-direction:column;gap:2px;opacity:.65}
+.row:hover .acts,.row.sel .acts{opacity:1}
+.abtn{border:none;background:transparent;color:var(--dim);width:22px;height:22px;border-radius:4px;cursor:pointer;font-size:12px;display:flex;align-items:center;justify-content:center}
+.abtn:hover{background:var(--bg);color:var(--text)}
+.abtn.on{color:var(--accent)}
+.empty{padding:40px 16px;text-align:center;color:var(--dim);font-size:12px;line-height:1.9}
+.ft{padding:7px 10px;border-top:1px solid var(--line);background:var(--panel);display:flex;align-items:center;gap:6px;font-size:11px;color:var(--dim)}
+.ft .sp{flex:1}
+.ft button{border:1px solid var(--line);background:transparent;color:var(--dim);border-radius:5px;padding:3px 8px;font-size:11px;cursor:pointer}
+.ft button:hover{color:var(--text);border-color:var(--accent)}
+.ft button.on{color:var(--accent);border-color:rgba(45,212,191,.5)}
+::-webkit-scrollbar{width:6px}::-webkit-scrollbar-thumb{background:var(--line);border-radius:4px}
+</style>
+</head>
+<body>
+<div class="shell">
+  <div class="hd" id="hd">
+    <div class="hd-top">
+      <div class="hd-title"><i class="dot" id="stDot"></i><span>剪贴板历史</span><span id="cnt" style="color:var(--dim);font-weight:400;font-size:11px"></span></div>
+      <div>
+        <button class="hbtn" id="btnPinAll" title="把当前选中的记录钉到屏幕">钉屏幕</button>
+        <button class="hbtn" id="btnHide" title="隐藏 (Esc)">—</button>
+      </div>
+    </div>
+    <input id="q" placeholder="搜索文本或文件名… (上下键选择，Enter 粘贴)" autocomplete="off">
+  </div>
+  <div id="list"></div>
+  <div class="ft">
+    <button id="tgEnable" class="on">监听中</button>
+    <button id="tgPaste" class="on" title="开启后点击记录会直接粘贴到原窗口">自动粘贴</button>
+    <span class="sp"></span>
+    <button id="btnClear">清空</button>
+  </div>
+</div>
+<script>
+(function(){
+  var T = window.__TAURI__ || {};
+  function invoke(c, a){ return T.core.invoke(c, a || {}); }
+  function curWin(){ return T.window && T.window.getCurrentWindow ? T.window.getCurrentWindow() : null; }
+  var items = [], view = [], selIdx = 0, query = '';
+  var enabled = true, autoPaste = true, confirmClear = false;
+  var imgCache = new Map();
+  var listEl = document.getElementById('list'), qEl = document.getElementById('q');
+
+  function esc(s){ return String(s == null ? '' : s).replace(/[&<>"]/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]; }); }
+  function fmtTime(ts){
+    var d = new Date(ts), now = new Date();
+    var hm = ('0'+d.getHours()).slice(-2) + ':' + ('0'+d.getMinutes()).slice(-2);
+    if(d.toDateString() === now.toDateString()) return hm;
+    return (d.getMonth()+1) + '/' + d.getDate() + ' ' + hm;
+  }
+  function applyFilter(){
+    var q = query.trim().toLowerCase();
+    view = q ? items.filter(function(it){ return (it.preview || '').toLowerCase().indexOf(q) >= 0; }) : items.slice();
+    if(selIdx >= view.length) selIdx = Math.max(0, view.length - 1);
+    render();
+  }
+  function render(){
+    document.getElementById('cnt').textContent = items.length ? items.length + ' 条' : '';
+    document.getElementById('stDot').className = 'dot' + (enabled ? '' : ' off');
+    var tgE = document.getElementById('tgEnable');
+    tgE.textContent = enabled ? '监听中' : '已暂停'; tgE.className = enabled ? 'on' : '';
+    var tgP = document.getElementById('tgPaste');
+    tgP.className = autoPaste ? 'on' : '';
+    if(!view.length){
+      listEl.innerHTML = '<div class="empty">' + (items.length ? '没有匹配的记录' : (enabled ? '暂无剪贴板记录<br>复制任意文字或截图会自动出现在这里' : '剪贴板监听已暂停<br>点击下方「已暂停」重新开启')) + '</div>';
+      return;
+    }
+    listEl.innerHTML = view.map(function(it, idx){
+      var b = it.kind === 'image' ? '<div class="badge img">图</div>' : (it.kind === 'files' ? '<div class="badge files">文</div>' : '<div class="badge">A</div>');
+      var body;
+      if(it.kind === 'image'){
+        var cached = imgCache.get(it.id);
+        body = cached ? '<img class="thumb" src="' + cached + '">' : '<div class="thumb-ph" data-imgid="' + it.id + '">图片加载中</div>';
+        body += '<div class="meta"><span>' + esc(it.preview) + '</span><span>·</span><span>' + fmtTime(it.time) + '</span></div>';
+      } else {
+        body = '<div class="txt">' + esc(it.preview) + '</div><div class="meta">' +
+          (it.kind === 'files' ? '<span>文件/路径</span><span>·</span>' : '') + '<span>' + fmtTime(it.time) + '</span></div>';
+      }
+      return '<div class="row' + (idx === selIdx ? ' sel' : '') + '" data-id="' + it.id + '" data-idx="' + idx + '">' + b +
+        '<div class="main">' + body + '</div>' +
+        '<div class="acts">' +
+          '<button class="abtn' + (it.pinned ? ' on' : '') + '" data-pin="' + it.id + '" title="固定到顶部">' + (it.pinned ? '★' : '☆') + '</button>' +
+          '<button class="abtn" data-pinto="' + it.id + '" title="钉在屏幕上">📌</button>' +
+          '<button class="abtn" data-del="' + it.id + '" title="删除此条">×</button>' +
+        '</div></div>';
+    }).join('');
+
+    // 懒加载图片缩略图
+    var ph = listEl.querySelectorAll('[data-imgid]');
+    for(var i=0;i<ph.length;i++){
+      var id = ph[i].getAttribute('data-imgid');
+      (function(el, imgId){
+        invoke('clip_image_data', {id:imgId}).then(function(url){
+          if(url){ imgCache.set(imgId, url); if(el.parentNode){ el.outerHTML = '<img class="thumb" src="' + url + '">'; } }
+        });
+      })(ph[i], id);
+    }
+    var selRow = listEl.querySelector('.row.sel');
+    if(selRow) selRow.scrollIntoView({block:'nearest'});
+
+    Array.prototype.forEach.call(listEl.querySelectorAll('.row'), function(r){
+      r.addEventListener('click', function(e){
+        if(e.target.closest('.abtn')) return;
+        var id = r.getAttribute('data-id');
+        doPaste(id, autoPaste);
+      });
+      r.addEventListener('contextmenu', function(e){
+        e.preventDefault();
+        doPaste(r.getAttribute('data-id'), false);
+      });
+    });
+    Array.prototype.forEach.call(listEl.querySelectorAll('[data-pin]'), function(b){
+      b.addEventListener('mousedown', function(e){ e.stopPropagation(); });
+      b.addEventListener('click', function(e){ e.stopPropagation(); invoke('clip_toggle_pin', {id:b.getAttribute('data-pin')}).then(refresh); });
+    });
+    Array.prototype.forEach.call(listEl.querySelectorAll('[data-del]'), function(b){
+      b.addEventListener('mousedown', function(e){ e.stopPropagation(); });
+      b.addEventListener('click', function(e){ e.stopPropagation(); invoke('clip_delete', {id:b.getAttribute('data-del')}).then(refresh); });
+    });
+    Array.prototype.forEach.call(listEl.querySelectorAll('[data-pinto]'), function(b){
+      b.addEventListener('mousedown', function(e){ e.stopPropagation(); });
+      b.addEventListener('click', function(e){
+        e.stopPropagation();
+        var id = b.getAttribute('data-pinto');
+        var target = items.filter(function(x){ return x.id === id; })[0];
+        if(!target) return;
+        if(target.kind === 'image') invoke('pin_clip_item_image', {id:id});
+        else invoke('pin_text_item', {id:id});
+      });
+    });
+  }
+
+  function doPaste(id, withAutoPaste){
+    invoke('clip_paste', {id:id, autoPaste:withAutoPaste}).catch(function(){});
+  }
+  function pinSelected(){
+    var it = view[selIdx]; if(!it) return;
+    if(it.kind === 'image') invoke('pin_clip_item_image', {id:it.id});
+    else invoke('pin_text_item', {id:it.id});
+  }
+
+  function refresh(){
+    return invoke('clip_list').then(function(list){
+      items = Array.isArray(list) ? list : [];
+      applyFilter();
+    });
+  }
+  invoke('get_config').then(function(cfg){
+    if(cfg && cfg.settings){
+      document.documentElement.setAttribute("data-theme", cfg.settings.theme === "light" ? "light" : "dark");
+      enabled = cfg.settings.clipboardEnabled !== false;
+      autoPaste = cfg.settings.clipAutoPaste !== false;
+    }
+    refresh();
+  });
+
+  qEl.addEventListener('input', function(){ query = qEl.value; selIdx = 0; applyFilter(); });
+  qEl.addEventListener('keydown', function(e){
+    if(e.key === 'ArrowDown'){ e.preventDefault(); if(view.length){ selIdx = (selIdx + 1) % view.length; render(); } }
+    else if(e.key === 'ArrowUp'){ e.preventDefault(); if(view.length){ selIdx = (selIdx - 1 + view.length) % view.length; render(); } }
+    else if(e.key === 'Enter'){ e.preventDefault(); var it = view[selIdx]; if(it) doPaste(it.id, e.shiftKey ? false : autoPaste); }
+    else if(e.key === 'Escape'){ e.preventDefault(); var w = curWin(); if(w) w.hide(); }
+  });
+
+  document.getElementById('btnHide').addEventListener('click', function(){ var w = curWin(); if(w) w.hide(); });
+  document.getElementById('btnPinAll').addEventListener('click', pinSelected);
+  document.getElementById('tgEnable').addEventListener('click', function(){
+    enabled = !enabled;
+    invoke('clip_set_enabled', {enabled:enabled}).then(function(){ render(); });
+  });
+  document.getElementById('tgPaste').addEventListener('click', function(){
+    autoPaste = !autoPaste;
+    invoke('clip_set_auto_paste', {enabled:autoPaste}).then(render);
+  });
+  document.getElementById('btnClear').addEventListener('click', function(){
+    if(!confirmClear){
+      confirmClear = true; this.textContent = '再点确认清空'; this.style.color = 'var(--danger)';
+      var self = this;
+      setTimeout(function(){ confirmClear = false; self.textContent = '清空'; self.style.color = ''; }, 2500);
+      return;
+    }
+    confirmClear = false; this.textContent = '清空'; this.style.color = '';
+    invoke('clip_clear', {includePinned:false}).then(refresh);
+  });
+
+  document.getElementById('hd').addEventListener('mousedown', function(e){
+    if(e.target.tagName === 'BUTTON') return;
+    var w = curWin(); if(w) w.startDragging();
+  });
+  window.addEventListener('keydown', function(e){
+    if(e.target === qEl) return;
+    if(e.key === 'Escape'){ var w = curWin(); if(w) w.hide(); }
+  });
+  document.addEventListener('contextmenu', function(e){ if(e.target.tagName !== 'INPUT') e.preventDefault(); });
+
+  if(T.event && T.event.listen){
+    T.event.listen("theme-changed", function(ev){ document.documentElement.setAttribute("data-theme", ev.payload === "light" ? "light" : "dark"); });
+    T.event.listen('clip-changed', refresh);
+    T.event.listen('clip-opened', function(){ qEl.value = ''; query = ''; selIdx = 0; refresh(); setTimeout(function(){ qEl.focus(); qEl.select(); }, 30); });
+    T.event.listen('clip-enabled-changed', function(ev){ enabled = !!ev.payload; render(); });
+  }
+  setTimeout(function(){ qEl.focus(); }, 80);
+})();
+</script>
+</body>
+</html>

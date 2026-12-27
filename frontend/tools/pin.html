@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>瞬启贴图</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{width:100%;height:100%;overflow:hidden;background:transparent;user-select:none;-webkit-user-select:none;font:13px "Microsoft YaHei UI","微软雅黑",sans-serif}
+#card{position:relative;width:100%;height:100%;background:#fff;border-radius:6px;overflow:hidden;box-shadow:0 8px 30px rgba(0,0,0,.32),0 0 0 1px rgba(0,0,0,.14);display:flex;flex-direction:column}
+#bar{height:28px;flex-shrink:0;background:linear-gradient(90deg,#1e293b,#334155);color:#e2e8f0;display:flex;align-items:center;padding:0 8px;font-size:11px;cursor:move;gap:6px}
+#bar .title{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bbtn{border:none;background:transparent;color:#cbd5e1;width:22px;height:22px;border-radius:4px;cursor:pointer;font-size:13px;display:inline-flex;align-items:center;justify-content:center}
+.bbtn:hover{background:rgba(255,255,255,.18);color:#fff}
+#body{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;background:#f8fafc;position:relative;overflow:hidden}
+#pic{max-width:100%;max-height:100%;display:block;object-fit:contain;pointer-events:none}
+.hide{display:none!important}
+#txt{width:100%;height:100%;overflow:auto;padding:10px 12px;white-space:pre-wrap;word-break:break-word;color:#1e293b;font-size:13px;line-height:1.6;user-select:text;-webkit-user-select:text;background:#fffbe6;cursor:text}
+#ctx{position:fixed;display:none;background:#fff;border:1px solid #e2e8f0;border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.2);padding:4px;min-width:150px;z-index:50;font-size:12px;color:#1e293b}
+#ctx div{padding:6px 10px;border-radius:5px;cursor:pointer}
+#ctx div:hover{background:#eff6ff;color:#2563eb}
+</style>
+</head>
+<body>
+<div id="card">
+  <div id="bar">
+    <span>📌</span><span class="title" id="title">贴图</span>
+    <button class="bbtn" id="pinBtn" title="置顶开关">置顶</button>
+    <button class="bbtn" id="closeBtn" title="关闭贴图">×</button>
+  </div>
+  <div id="body"><img id="pic" class="hide" alt=""><div id="txt" class="hide"></div></div>
+</div>
+<div id="ctx">
+  <div data-a="orig">恢复窗口大小</div>
+  <div data-a="alpha">切换不透明度</div>
+  <div data-a="top">置顶 / 取消置顶</div>
+  <div data-a="copy">复制内容</div>
+  <div data-a="close">关闭贴图</div>
+</div>
+<script>
+(function(){
+  var T = window.__TAURI__ || {};
+  var params = new URLSearchParams(location.search);
+  var label = params.get('label') || '';
+  var isTop = true, alphaIdx = 0, alphaVals = [1, 0.8, 0.6];
+  var card = document.getElementById('card'), bar = document.getElementById('bar'), bodyEl = document.getElementById('body');
+  var pic = document.getElementById('pic'), txt = document.getElementById('txt'), ctx = document.getElementById('ctx');
+  var content = null;
+
+  function curWin(){ return T.window && T.window.getCurrentWindow ? T.window.getCurrentWindow() : null; }
+  function invoke(c, a){ return T.core.invoke(c, a || {}); }
+
+  function closeSelf(){ invoke('close_pin', {label:label}); }
+  function toggleTop(){
+    var w = curWin(); if(!w) return;
+    isTop = !isTop;
+    w.setAlwaysOnTop(isTop);
+  }
+
+  document.getElementById('closeBtn').addEventListener('click', function(e){ e.stopPropagation(); closeSelf(); });
+  document.getElementById('pinBtn').addEventListener('click', function(e){ e.stopPropagation(); toggleTop(); });
+
+  // 拖动：标题栏直接拖动；正文拖动 6px 后触发窗口拖动（文本贴图仍可选文字）
+  var downPt = null, draggingStarted = false;
+  function bindDrag(el, immediate){
+    el.addEventListener('mousedown', function(e){
+      if(e.button !== 0 || e.target.tagName === 'BUTTON') return;
+      ctx.style.display = 'none';
+      downPt = {x:e.clientX, y:e.clientY}; draggingStarted = false;
+      if(immediate && curWin()){ curWin().startDragging(); draggingStarted = true; }
+    });
+  }
+  bindDrag(bar, true);
+  bindDrag(bodyEl, false);
+  window.addEventListener('mousemove', function(e){
+    if(downPt && !draggingStarted && Math.hypot(e.clientX - downPt.x, e.clientY - downPt.y) > 6){
+      draggingStarted = true;
+      if(curWin()) curWin().startDragging();
+    }
+  });
+  window.addEventListener('mouseup', function(){ downPt = null; });
+
+  // 滚轮缩放窗口大小（带 Ctrl 或普通滚轮均可：普通滚轮直接缩放贴图最顺手）
+  window.addEventListener('wheel', function(e){
+    e.preventDefault();
+    var factor = e.deltaY < 0 ? 1.1 : (1/1.1);
+    invoke('pin_resize', {label:label, factor:factor});
+  }, {passive:false});
+
+  window.addEventListener('contextmenu', function(e){
+    e.preventDefault();
+    ctx.style.display = 'block';
+    ctx.style.left = Math.min(e.clientX, window.innerWidth - 160) + 'px';
+    ctx.style.top = Math.min(e.clientY, window.innerHeight - 150) + 'px';
+  });
+  window.addEventListener('click', function(){ ctx.style.display = 'none'; });
+  ctx.querySelectorAll('div').forEach(function(d){
+    d.addEventListener('click', function(e){
+      e.stopPropagation();
+      var a = d.getAttribute('data-a');
+      ctx.style.display = 'none';
+      if(a === 'close') closeSelf();
+      else if(a === 'top') toggleTop();
+      else if(a === 'orig'){
+        if(content && content.kind === 'image' && curWin()){
+          invoke("pin_resize", {label:label, factor:1, w:content.w || 420, h:content.h || 300});
+        }
+      } else if(a === 'alpha'){
+        alphaIdx = (alphaIdx + 1) % alphaVals.length;
+        card.style.opacity = String(alphaVals[alphaIdx]);
+      } else if(a === 'copy'){
+        if(content && content.kind === 'text'){
+          navigator.clipboard.writeText(content.text || '').then(function(){
+            card.style.boxShadow = '0 0 0 2px #14b8a6'; setTimeout(function(){ card.style.boxShadow = ''; }, 400);
+          });
+        }
+      }
+    });
+  });
+
+  window.addEventListener('keydown', function(e){
+    if(e.key === 'Escape') closeSelf();
+  });
+
+  invoke('get_pin_content', {label:label}).then(function(data){
+    content = data;
+    if(!data) return;
+    if(data.kind === 'image'){
+      pic.src = data.dataUrl;
+      pic.classList.remove('hide');
+      document.getElementById('title').textContent = '贴图 · 滚轮缩放';
+    } else {
+      txt.textContent = data.text || '';
+      txt.classList.remove('hide');
+      document.getElementById('title').textContent = '文字贴图 · 滚轮缩放';
+    }
+  });
+})();
+</script>
+</body>
+</html>
